@@ -1,0 +1,39 @@
+import fr.perso.pompes.RepCounter;
+import fr.perso.pompes.Rules;
+
+public class LogicTest {
+    static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
+    static float[] p(float x, float y) { return new float[]{x, y}; }
+    static long t = 10000;
+
+    /** Corps de côté, mains au sol ; « elbow » = angle du coude voulu. */
+    static void pose(RepCounter c, double elbow, int frames) {
+        double half = Math.toRadians(elbow / 2);
+        float arm = 100, rise = (float) (2 * arm * Math.sin(half)), out = (float) (arm * Math.cos(half));
+        float[] wrist = p(100, 500), shoulder = p(100, 500 - rise), bend = p(100 + out, 500 - rise / 2);
+        for (int i = 0; i < frames; i++)
+            c.add(shoulder, bend, wrist, p(300, 500 - rise * 0.6f), p(400, 500 - rise * 0.4f), t += 100);
+    }
+
+    public static void main(String[] args) {
+        check(Rules.price(0) == 10 && Rules.price(3) == 25, "prix");
+        check(Rules.canUnlock(3) && !Rules.canUnlock(4), "plafond");
+        check(Rules.remaining(30, 900, 1800) == 900, "temps restant");
+
+        RepCounter c = new RepCounter();
+        pose(c, 170, 6);
+        for (int i = 0; i < 10; i++) { pose(c, 70, 6); pose(c, 170, 6); }
+        check(c.count() == 10, "10 pompes, compté " + c.count());
+        for (int i = 0; i < 5; i++) { pose(c, 125, 6); pose(c, 170, 6); }
+        check(c.count() == 10, "les demi-pompes ne comptent pas");
+        for (int i = 0; i < 5; i++) { pose(c, 70, 1); pose(c, 170, 1); }
+        check(c.count() == 10, "les gestes trop rapides ne comptent pas");
+
+        // Debout en pliant les bras : refusé.
+        RepCounter up = new RepCounter();
+        for (int i = 0; i < 40; i++)
+            up.add(p(200, 100), p(i % 10 < 5 ? 260 : 200, 180), p(200, 260), p(200, 300), p(200, 420), t += 200);
+        check(up.count() == 0, "debout");
+        System.out.println("Logique : OK");
+    }
+}
