@@ -1,5 +1,6 @@
 import fr.perso.pompes.RepCounter;
 import fr.perso.pompes.Rules;
+import fr.perso.pompes.SquatCounter;
 
 public class LogicTest {
     static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
@@ -16,8 +17,7 @@ public class LogicTest {
     }
 
     public static void main(String[] args) {
-        check(Rules.price(0) == 10 && Rules.price(3) == 25, "prix");
-        check(Rules.canUnlock(3) && !Rules.canUnlock(4), "plafond");
+        check(Rules.price(10, 0, 3) == 10 && Rules.price(10, 5, 3) == 25, "prix");
         check(Rules.remaining(30, 900, 1800) == 900, "temps restant");
 
         RepCounter c = new RepCounter();
@@ -42,6 +42,14 @@ public class LogicTest {
                 near.add(p(100, y), p(i % 2 == 0 ? 100 : 200, (y + 500) / 2), p(100, 500), p(300, y + 40), null, t += 100);
         }
         check(near.count() == 1 && near.good(), "sans les genoux, compté " + near.count());
+        // Squats : debout, accroupi, debout.
+        SquatCounter squat = new SquatCounter();
+        for (int i = 0; i < 11; i++) {
+            boolean low = i % 2 == 1;
+            float[] ankle = p(200, 500), knee = p(low ? 270 : 200, 400), hip = p(low ? 180 : 200, low ? 390 : 300);
+            for (int k = 0; k < 6; k++) squat.add(p(hip[0] + 20, hip[1] - 150), hip, knee, ankle, t += 100);
+        }
+        check(squat.count() == 5, "5 squats, compté " + squat.count());
         System.out.println("Logique : OK");
     }
 }

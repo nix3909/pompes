@@ -76,6 +76,8 @@ public class MonitorService extends Service {
         if (!getSystemService(PowerManager.class).isInteractive() || store.quota(current) == 0) { hide(); return; }
         if (store.remaining(current) > 0) {
             hide();
+            if (store.remaining(current) <= 60 && store.quota(current) > 1 && store.warnOnce(current))
+                android.widget.Toast.makeText(this, "⏳ Plus qu'une minute !", android.widget.Toast.LENGTH_LONG).show();
             carry += elapsed;
             if (carry >= 1000) { store.addUsed(current, carry / 1000); carry %= 1000; }
         } else show(current, store);
@@ -91,15 +93,15 @@ public class MonitorService extends Service {
         TextView title = Ui.text(this, "Temps écoulé", 32, Ui.MINT);
         title.setGravity(Gravity.CENTER);
         page.addView(title);
-        boolean can = Rules.canUnlock(store.unlocks());
-        TextView info = Ui.text(this, can ? "Fais des pompes pour gagner 15 minutes." : "Plus de déblocage aujourd'hui. Reviens demain.", 18, Ui.INK);
+        boolean can = store.canUnlock();
+        TextView info = Ui.text(this, can ? "Fais du sport pour gagner " + store.minutes() + " minutes."
+                : "Plus de déblocage aujourd'hui. Reviens demain.", 18, Ui.INK);
         info.setGravity(Gravity.CENTER);
         page.addView(info);
-        if (can) page.addView(Ui.button(this, "Faire " + Rules.price(store.unlocks()) + " pompes", true, v -> {
-            hide();
-            current = getPackageName();
-            startActivity(new Intent(this, PushupActivity.class).putExtra("app", app).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
-        }));
+        if (can) {
+            page.addView(Ui.button(this, "💪 Faire " + store.price(Store.PUSHUPS) + " pompes", true, v -> exercise(app, Store.PUSHUPS)));
+            page.addView(Ui.button(this, "🦵 Faire " + store.price(Store.SQUATS) + " squats", true, v -> exercise(app, Store.SQUATS)));
+        }
         page.addView(Ui.button(this, "Quitter l'application", false, v ->
                 startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))));
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(
@@ -108,6 +110,13 @@ public class MonitorService extends Service {
         getSystemService(WindowManager.class).addView(page, params);
         overlay = page;
         blocked = app;
+    }
+
+    private void exercise(String app, String kind) {
+        current = getPackageName();
+        startActivity(new Intent(this, PushupActivity.class).putExtra("app", app).putExtra("kind", kind)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        hide();
     }
 
     private android.content.SharedPreferences diag() { return getSharedPreferences("diag", MODE_PRIVATE); }

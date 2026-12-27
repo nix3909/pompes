@@ -6,6 +6,11 @@ import android.media.AudioManager;
 import android.media.ToneGenerator;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.content.pm.ActivityInfo;
+import android.content.res.ColorStateList;
+import android.speech.tts.TextToSpeech;
+import android.widget.ProgressBar;
+import java.util.Locale;
 import android.view.Gravity;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -29,7 +34,11 @@ import java.util.concurrent.Executors;
 /** La caméra regarde, MediaPipe repère le corps, RepCounter compte. Rien n'est enregistré. */
 public class PushupActivity extends ComponentActivity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private final RepCounter counter = new RepCounter();
+    private Counter counter;
+    private String kind, unit;
+    private boolean squats;
+    private TextToSpeech voice;
+    private ProgressBar bar;
     private PoseLandmarker detector;
     private ToneGenerator beep;
     private TextView big, hint;
@@ -44,7 +53,14 @@ public class PushupActivity extends ComponentActivity {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         app = getIntent().getStringExtra("app"); // null : simple essai
-        goal = app == null ? 0 : Rules.price(new Store(this).unlocks());
+        kind = Store.SQUATS.equals(getIntent().getStringExtra("kind")) ? Store.SQUATS : Store.PUSHUPS;
+        squats = kind.equals(Store.SQUATS);
+        unit = squats ? "squats" : "pompes";
+        counter = squats ? new SquatCounter() : new RepCounter();
+        // Debout, il faut le téléphone à la verticale ; au sol, à l'horizontale.
+        if (squats) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        goal = app == null ? 0 : new Store(this).price(kind);
+        voice = new TextToSpeech(this, status -> { if (status == TextToSpeech.SUCCESS) voice.setLanguage(Locale.FRENCH); });
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Ui.BG);
@@ -55,10 +71,15 @@ public class PushupActivity extends ComponentActivity {
         big = Ui.text(this, "", 56, Ui.MINT);
         big.setGravity(Gravity.CENTER);
         big.setShadowLayer(12, 0, 0, Ui.BG);
-        hint = Ui.text(this, "Pose le téléphone à l'horizontale, loin de toi : on doit voir tout ton corps de côté.", 18, Ui.INK);
+        hint = Ui.text(this, squats ? "Pose le téléphone debout, à 2 ou 3 mètres : on doit voir tout ton corps de côté, pieds compris."
+                : "Pose le téléphone couché, à 2 mètres : on doit te voir de côté.", 18, Ui.INK);
         hint.setGravity(Gravity.CENTER);
         hint.setShadowLayer(12, 0, 0, Ui.BG);
         info.addView(big);
+        bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(Math.max(1, goal));
+        bar.setProgressTintList(ColorStateList.valueOf(Ui.MINT));
+        if (app != null) info.addView(bar, new LinearLayout.LayoutParams(Ui.dp(this, 260), Ui.dp(this, 14)));
         info.addView(hint);
         root.addView(info);
         setContentView(root);
@@ -107,14 +128,17 @@ public class PushupActivity extends ComponentActivity {
             if (people.isEmpty()) counter.refuse("Je ne te vois pas. Recule un peu.", now);
             else {
                 List<NormalizedLandmark> body = people.get(0);
-                // Le côté le mieux visible : gauche (11,13,15,23,25) ou droit (12,14,16,24,26).
-                int side = seen(body, 11, 13, 15, 23) >= seen(body, 12, 14, 16, 24) ? 0 : 1;
+                // Le côté le mieux visible : gauche (11,13,15,23,25,27) ou droit (12,14,16,24,26,28).
+                int[] key = squats ? new int[]{11, 23, 25, 27} : new int[]{11, 13, 15, 23};
+                int side = seen(body, key) >= seen(body, key[0] + 1, key[1] + 1, key[2] + 1, key[3] + 1) ? 0 : 1;
                 lines = new float[][][]{
                         chain(body, w, h, 11 + side, 13 + side, 15 + side),
                         chain(body, w, h, 11 + side, 23 + side, 25 + side, 27 + side)};
-                if (seen(body, 11 + side, 13 + side, 15 + side, 23 + side) < 0.3f)
-                    counter.refuse("Montre ton épaule, ton bras et tes hanches.", now);
-                else rep = counter.add(point(body, 11 + side, w, h), point(body, 13 + side, w, h), point(body, 15 + side, w, h),
+                if (seen(body, key[0] + side, key[1] + side, key[2] + side, key[3] + side) < 0.3f)
+                    counter.refuse(squats ? "Montre tout ton corps, des épaules aux pieds." : "Montre ton épaule, ton bras et tes hanches.", now);
+                else if (squats) rep = ((SquatCounter) counter).add(point(body, 11 + side, w, h), point(body, 23 + side, w, h),
+                        point(body, 25 + side, w, h), point(body, 27 + side, w, h), now);
+                else rep = ((RepCounter) counter).add(point(body, 11 + side, w, h), point(body, 13 + side, w, h), point(body, 15 + side, w, h),
                         point(body, 23 + side, w, h), seen(body, 25 + side) < 0.3f ? null : point(body, 25 + side, w, h), now);
             }
             if (rep) greenUntil = now + 700;
@@ -125,7 +149,11 @@ public class PushupActivity extends ComponentActivity {
                 view.show(upright, drawn, color);
                 // Le téléphone peut être retourné : l'image doit rester à l'endroit.
                 if (analysis != null && view.getDisplay() != null) analysis.setTargetRotation(view.getDisplay().getRotation());
-                if (done && beep != null) beep.startTone(ToneGenerator.TONE_PROP_BEEP, 150);
+                if (done && !finished) {
+                    if (beep != null) beep.startTone(ToneGenerator.TONE_PROP_BEEP, 100);
+                    if (voice != null) voice.speak(String.valueOf(counter.count()), TextToSpeech.QUEUE_FLUSH, null, "n");
+                    new Store(this).addRep(kind);
+                }
                 update();
             });
         } finally {
@@ -153,17 +181,20 @@ public class PushupActivity extends ComponentActivity {
     private void update() {
         if (finished) return;
         big.setText(app == null ? String.valueOf(counter.count()) : counter.count() + " / " + goal);
+        bar.setProgress(counter.count());
         if (counter.count() > 0 || detector != null && lastStamp > 0) hint.setText(counter.hint());
         if (app != null && counter.count() >= goal) {
             finished = true;
             new Store(this).unlock(app);
             big.setText("Bravo !");
-            hint.setText("15 minutes débloquées.");
+            String won = new Store(this).minutes() + " minutes débloquées.";
+            hint.setText(won);
+            if (voice != null) voice.speak("Bravo ! " + won, TextToSpeech.QUEUE_ADD, null, "fin");
             big.postDelayed(() -> {
                 android.content.Intent back = getPackageManager().getLaunchIntentForPackage(app);
                 if (back != null) startActivity(back);
                 finish();
-            }, 1500);
+            }, 2500);
         }
     }
 
@@ -172,6 +203,7 @@ public class PushupActivity extends ComponentActivity {
         worker.execute(() -> { if (detector != null) detector.close(); });
         worker.shutdown();
         if (beep != null) beep.release();
+        if (voice != null) voice.shutdown();
         super.onDestroy();
     }
 }
