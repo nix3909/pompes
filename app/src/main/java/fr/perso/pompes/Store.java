@@ -22,6 +22,7 @@ final class Store {
         if (minutes > 0) limits.edit().putInt(app, minutes).apply(); else limits.edit().remove(app).apply();
     }
     boolean hasLimits() { return !limits.getAll().isEmpty(); }
+    java.util.Set<String> limited() { return limits.getAll().keySet(); }
     long used(String app) { return day.getLong("used:" + app, 0); }
     void addUsed(String app, long seconds) { day.edit().putLong("used:" + app, used(app) + seconds).apply(); }
     long remaining(String app) { return Rules.remaining(quota(app), day.getLong("bonus:" + app, 0), used(app)); }

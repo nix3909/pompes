@@ -62,6 +62,12 @@ public class MainActivity extends Activity {
             });
         }
 
+        page.addView(Ui.text(this, "Contrôle", 20, Ui.INK));
+        page.addView(Ui.text(this, status(store), 15, Ui.MINT));
+        if (ready()) page.addView(Ui.button(this, "Tester l'écran de blocage", false,
+                v -> startForegroundService(new Intent(this, MonitorService.class).putExtra("test", true))));
+        page.addView(Ui.button(this, "Actualiser", false, v -> build()));
+
         page.addView(Ui.text(this, "Sur Xiaomi / Redmi (important)", 18, Ui.INK));
         page.addView(Ui.text(this, "Dans les réglages de l'application : active « Démarrage automatique », mets la batterie sur « Aucune restriction », "
                 + "et dans « Autres autorisations » autorise les fenêtres en arrière-plan.", 14, Ui.MUTED));
@@ -85,6 +91,26 @@ public class MainActivity extends Activity {
         }
         for (String[] app : apps.values()) row(page, store, app[0], app[1]);
         setContentView(scroll);
+    }
+
+    private String status(Store store) {
+        if (!ready()) return "Il manque une autorisation (voir ci-dessus).";
+        if (!store.hasLimits()) return "Aucune application limitée.";
+        android.content.SharedPreferences diag = getSharedPreferences("diag", MODE_PRIVATE);
+        long beat = diag.getLong("beat", 0), age = (System.currentTimeMillis() - beat) / 1000;
+        String text = beat == 0 ? "Surveillance : jamais démarrée." : age < 5 ? "Surveillance : active."
+                : "Surveillance : arrêtée depuis " + age + " s (le téléphone l'a coupée).";
+        String app = diag.getString("app", "");
+        if (app.isEmpty()) text += "\nAucune autre appli détectée.";
+        else {
+            String name = app;
+            try { name = getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(app, 0)).toString(); }
+            catch (PackageManager.NameNotFoundException ignored) { }
+            text += "\nDernière appli détectée : " + name + (store.quota(app) > 0 ? " (compté : " + store.used(app) + " s)" : "");
+        }
+        for (String id : store.limited()) text += "\nLimite " + id + " : " + store.used(id) + " s / " + store.quota(id) * 60 + " s";
+        String error = diag.getString("error", "");
+        return error.isEmpty() ? text : text + "\nErreur : " + error;
     }
 
     private void step(LinearLayout page, String title, boolean done, View.OnClickListener click) {
