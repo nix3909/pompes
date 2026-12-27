@@ -16,7 +16,7 @@ jobs:
       - name: Tester le comptage
         run: javac -d /tmp/t app/src/main/java/fr/perso/pompes/{Rules,RepCounter}.java test/LogicTest.java && java -cp /tmp/t LogicTest
       - name: Modèle de reconnaissance du corps
-        run: curl -fsSL -o app/src/main/assets/pose_landmarker_lite.task https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task
+        run: mkdir -p app/src/main/assets && curl -fsSL -o app/src/main/assets/pose_landmarker_lite.task https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task
       - name: Fabriquer
         run: gradle --no-daemon assembleDebug
       - name: Publier
