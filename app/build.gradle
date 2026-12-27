@@ -13,6 +13,7 @@ android {
     // Même clé à chaque fabrication : les mises à jour s'installent par-dessus. Application personnelle uniquement.
     signingConfigs { perso { storeFile file('perso.keystore'); storePassword 'pompes-perso'; keyAlias 'perso'; keyPassword 'pompes-perso' } }
     buildTypes { debug { signingConfig signingConfigs.perso } }
+    packaging { jniLibs { useLegacyPackaging true } } // fichier plus petit
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
 dependencies {
