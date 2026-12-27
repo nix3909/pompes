@@ -2,14 +2,11 @@ package fr.perso.pompes;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AppOpsManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
-import android.os.Process;
 import android.provider.Settings;
 import android.view.View;
 import android.widget.AdapterView;
@@ -29,15 +26,14 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         build();
-        if (ready() && new Store(this).hasLimits()) startForegroundService(new Intent(this, MonitorService.class));
     }
 
-    private boolean usageAllowed() {
-        AppOpsManager ops = (AppOpsManager) getSystemService(APP_OPS_SERVICE);
-        return ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), getPackageName()) == AppOpsManager.MODE_ALLOWED;
+    private boolean blockAllowed() {
+        String on = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        return on != null && on.contains(getPackageName() + "/");
     }
     private boolean cameraAllowed() { return checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED; }
-    private boolean ready() { return usageAllowed() && Settings.canDrawOverlays(this) && cameraAllowed(); }
+    private boolean ready() { return blockAllowed() && cameraAllowed(); }
 
     private void build() {
         ScrollView scroll = new ScrollView(this);
@@ -50,14 +46,13 @@ public class MainActivity extends Activity {
 
         if (!ready()) {
             page.addView(Ui.text(this, "Avant de commencer, donne ces autorisations :", 16, Ui.MUTED));
-            step(page, "1. Voir le temps passé sur les applis", usageAllowed(),
-                    v -> startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
-            step(page, "2. Afficher par-dessus les autres applis", Settings.canDrawOverlays(this),
-                    v -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
-            step(page, "3. Utiliser la caméra", cameraAllowed(), v -> {
+            step(page, "1. Activer le blocage (Accessibilité)", blockAllowed(),
+                    v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+            page.addView(Ui.text(this, "Dans la liste : « Applications téléchargées » → « Pompes : blocage » → activer. "
+                    + "Si c'est grisé : bouton ci-dessous, puis les ⋮ en haut → « Autoriser les paramètres restreints ».", 14, Ui.MUTED));
+            step(page, "2. Utiliser la caméra", cameraAllowed(), v -> {
                 List<String> ask = new ArrayList<>();
                 ask.add(Manifest.permission.CAMERA);
-                if (Build.VERSION.SDK_INT >= 33) ask.add(Manifest.permission.POST_NOTIFICATIONS);
                 requestPermissions(ask.toArray(new String[0]), 1);
             });
         }
@@ -65,12 +60,11 @@ public class MainActivity extends Activity {
         page.addView(Ui.text(this, "Contrôle", 20, Ui.INK));
         page.addView(Ui.text(this, status(store), 15, Ui.MINT));
         if (ready()) page.addView(Ui.button(this, "Tester l'écran de blocage", false,
-                v -> startForegroundService(new Intent(this, MonitorService.class).putExtra("test", true))));
+                v -> { if (BlockService.running != null) BlockService.running.test(); else build(); }));
         page.addView(Ui.button(this, "Actualiser", false, v -> build()));
 
         page.addView(Ui.text(this, "Sur Xiaomi / Redmi (important)", 18, Ui.INK));
-        page.addView(Ui.text(this, "Dans les réglages de l'application : active « Démarrage automatique », mets la batterie sur « Aucune restriction », "
-                + "et dans « Autres autorisations » autorise les fenêtres en arrière-plan.", 14, Ui.MUTED));
+        page.addView(Ui.text(this, "Dans les réglages de l'application : active « Démarrage automatique » et mets la batterie sur « Aucune restriction ».", 14, Ui.MUTED));
         page.addView(Ui.button(this, "Ouvrir les réglages de l'application", false,
                 v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())))));
 
@@ -97,9 +91,8 @@ public class MainActivity extends Activity {
         if (!ready()) return "Il manque une autorisation (voir ci-dessus).";
         if (!store.hasLimits()) return "Aucune application limitée.";
         android.content.SharedPreferences diag = getSharedPreferences("diag", MODE_PRIVATE);
-        long beat = diag.getLong("beat", 0), age = (System.currentTimeMillis() - beat) / 1000;
-        String text = beat == 0 ? "Surveillance : jamais démarrée." : age < 5 ? "Surveillance : active."
-                : "Surveillance : arrêtée depuis " + age + " s (le téléphone l'a coupée).";
+        String text = BlockService.running != null ? "Blocage : actif."
+                : "Blocage : arrêté. Désactive puis réactive « Pompes : blocage » dans Accessibilité.";
         String app = diag.getString("app", "");
         if (app.isEmpty()) text += "\nAucune autre appli détectée.";
         else {
@@ -139,7 +132,6 @@ public class MainActivity extends Activity {
                 now.setQuota(id, MINUTES[position]);
                 long rest = Math.max(0, now.remaining(id));
                 label.setText(MINUTES[position] > 0 ? name + "\nreste " + (rest + 59) / 60 + " min" : name);
-                if (ready() && now.hasLimits()) startForegroundService(new Intent(MainActivity.this, MonitorService.class));
             }
             @Override public void onNothingSelected(AdapterView<?> parent) { }
         });

@@ -34,6 +34,14 @@ public class LogicTest {
         for (int i = 0; i < 40; i++)
             up.add(p(200, 100), p(i % 10 < 5 ? 260 : 200, 180), p(200, 260), p(200, 300), p(200, 420), t += 200);
         check(up.count() == 0, "debout");
+        // Genoux hors de l'image : les pompes comptent quand même.
+        RepCounter near = new RepCounter();
+        for (int i = 0; i < 4; i++) {
+            float y = i % 2 == 0 ? 300 : 440;
+            for (int k = 0; k < 6; k++)
+                near.add(p(100, y), p(i % 2 == 0 ? 100 : 200, (y + 500) / 2), p(100, 500), p(300, y + 40), null, t += 100);
+        }
+        check(near.count() == 1 && near.good(), "sans les genoux, compté " + near.count());
         System.out.println("Logique : OK");
     }
 }

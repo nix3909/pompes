@@ -15,9 +15,7 @@ import androidx.activity.ComponentActivity;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.ImageAnalysis;
 import androidx.camera.core.ImageProxy;
-import androidx.camera.core.Preview;
 import androidx.camera.lifecycle.ProcessCameraProvider;
-import androidx.camera.view.PreviewView;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.mediapipe.framework.image.BitmapImageBuilder;
 import com.google.mediapipe.tasks.components.containers.NormalizedLandmark;
@@ -38,7 +36,9 @@ public class PushupActivity extends ComponentActivity {
     private String app;
     private int goal;
     private boolean finished;
-    private long lastStamp;
+    private long lastStamp, greenUntil;
+    private BodyView view;
+    private ImageAnalysis analysis;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -48,8 +48,7 @@ public class PushupActivity extends ComponentActivity {
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Ui.BG);
-        PreviewView view = new PreviewView(this);
-        view.setScaleType(PreviewView.ScaleType.FIT_CENTER);
+        view = new BodyView(this);
         root.addView(view);
         LinearLayout info = Ui.column(this);
         info.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -78,16 +77,15 @@ public class PushupActivity extends ComponentActivity {
         future.addListener(() -> {
             try {
                 ProcessCameraProvider provider = future.get();
-                Preview preview = new Preview.Builder().build();
-                preview.setSurfaceProvider(view.getSurfaceProvider());
-                ImageAnalysis analysis = new ImageAnalysis.Builder()
+                analysis = new ImageAnalysis.Builder()
                         .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build();
                 analysis.setAnalyzer(worker, this::analyze);
                 provider.unbindAll();
                 CameraSelector camera = provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)
                         ? CameraSelector.DEFAULT_FRONT_CAMERA : CameraSelector.DEFAULT_BACK_CAMERA;
-                provider.bindToLifecycle(this, camera, preview, analysis);
+                view.mirror(camera == CameraSelector.DEFAULT_FRONT_CAMERA);
+                provider.bindToLifecycle(this, camera, analysis);
             } catch (Exception e) {
                 hint.setText("Caméra indisponible : " + e.getMessage());
             }
@@ -104,21 +102,29 @@ public class PushupActivity extends ComponentActivity {
             lastStamp = now;
             List<List<NormalizedLandmark>> people = detector.detectForVideo(new BitmapImageBuilder(upright).build(), now).landmarks();
             boolean rep = false;
+            float[][][] lines = new float[0][][];
+            int w = upright.getWidth(), h = upright.getHeight();
             if (people.isEmpty()) counter.refuse("Je ne te vois pas. Recule un peu.", now);
             else {
                 List<NormalizedLandmark> body = people.get(0);
                 // Le côté le mieux visible : gauche (11,13,15,23,25) ou droit (12,14,16,24,26).
-                int side = seen(body, 11, 13, 15, 23, 25) >= seen(body, 12, 14, 16, 24, 26) ? 0 : 1;
-                if (seen(body, 11 + side, 13 + side, 15 + side, 23 + side, 25 + side) < 0.5f)
-                    counter.refuse("Montre ton épaule, ton bras, tes hanches et tes genoux.", now);
-                else {
-                    int w = upright.getWidth(), h = upright.getHeight();
-                    rep = counter.add(point(body, 11 + side, w, h), point(body, 13 + side, w, h), point(body, 15 + side, w, h),
-                            point(body, 23 + side, w, h), point(body, 25 + side, w, h), now);
-                }
+                int side = seen(body, 11, 13, 15, 23) >= seen(body, 12, 14, 16, 24) ? 0 : 1;
+                lines = new float[][][]{
+                        chain(body, w, h, 11 + side, 13 + side, 15 + side),
+                        chain(body, w, h, 11 + side, 23 + side, 25 + side, 27 + side)};
+                if (seen(body, 11 + side, 13 + side, 15 + side, 23 + side) < 0.3f)
+                    counter.refuse("Montre ton épaule, ton bras et tes hanches.", now);
+                else rep = counter.add(point(body, 11 + side, w, h), point(body, 13 + side, w, h), point(body, 15 + side, w, h),
+                        point(body, 23 + side, w, h), seen(body, 25 + side) < 0.3f ? null : point(body, 25 + side, w, h), now);
             }
+            if (rep) greenUntil = now + 700;
+            int color = now < greenUntil ? BodyView.GREEN : counter.good() ? BodyView.YELLOW : BodyView.RED;
             boolean done = rep;
+            float[][][] drawn = lines;
             runOnUiThread(() -> {
+                view.show(upright, drawn, color);
+                // Le téléphone peut être retourné : l'image doit rester à l'endroit.
+                if (analysis != null && view.getDisplay() != null) analysis.setTargetRotation(view.getDisplay().getRotation());
                 if (done && beep != null) beep.startTone(ToneGenerator.TONE_PROP_BEEP, 150);
                 update();
             });
@@ -131,6 +137,13 @@ public class PushupActivity extends ComponentActivity {
         float lowest = 1;
         for (int p : points) lowest = Math.min(lowest, body.get(p).visibility().orElse(0f));
         return lowest;
+    }
+
+    /** Les points visibles d'une suite (bras, ou dos et jambe). */
+    private static float[][] chain(List<NormalizedLandmark> body, int width, int height, int... points) {
+        java.util.List<float[]> out = new java.util.ArrayList<>();
+        for (int i : points) if (seen(body, i) >= 0.3f) out.add(point(body, i, width, height));
+        return out.toArray(new float[0][]);
     }
 
     private static float[] point(List<NormalizedLandmark> body, int i, int width, int height) {
