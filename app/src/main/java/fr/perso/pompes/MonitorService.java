@@ -26,7 +26,7 @@ import android.widget.TextView;
 /** Regarde chaque seconde quelle appli est devant, compte son temps et la bloque quand il est fini. */
 public class MonitorService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private String current = "", blocked;
+    private String current = "", blocked, synced = "";
     private View overlay;
     private long lastEvent, lastTick, carry, testUntil;
 
@@ -74,6 +74,11 @@ public class MonitorService extends Service {
         Store store = new Store(this);
         if (!store.hasLimits()) { hide(); stopSelf(); return; }
         if (!getSystemService(PowerManager.class).isInteractive() || store.quota(current) == 0) { hide(); return; }
+        if (!current.equals(synced)) {
+            synced = current;
+            Long spent = Usage.today(this).get(current);
+            if (spent != null) store.atLeastUsed(current, spent);
+        }
         if (store.remaining(current) > 0) {
             hide();
             if (store.remaining(current) <= 60 && store.quota(current) > 1 && store.warnOnce(current))

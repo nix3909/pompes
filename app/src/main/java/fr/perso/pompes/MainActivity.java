@@ -2,6 +2,7 @@ package fr.perso.pompes;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.AppOpsManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -29,7 +30,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 public class MainActivity extends Activity {
-    private static final int[] MINUTES = {0, 1, 5, 10, 15, 30, 45, 60, 90, 120, 180};
+    private static final int[] MINUTES = {0, 1, 5, 10, 15, 20, 30, 40, 45, 60, 90, 120, 180};
 
     @Override protected void onResume() {
         super.onResume();
@@ -45,9 +46,13 @@ public class MainActivity extends Activity {
     private boolean ready() { return usageAllowed() && Settings.canDrawOverlays(this) && cameraAllowed(); }
 
     private boolean helpOpen;
+    private Map<String, Long> spent = new java.util.HashMap<>();
+    private ScrollView shown;
 
     private void build() {
+        int position = shown == null ? 0 : shown.getScrollY();
         ScrollView scroll = new ScrollView(this);
+        shown = scroll;
         scroll.setBackgroundColor(Ui.BG);
         scroll.setFitsSystemWindows(true);
         LinearLayout page = Ui.column(this);
@@ -65,7 +70,13 @@ public class MainActivity extends Activity {
             card.addView(Ui.text(this, "Si 1 ou 2 est grisé : ouvre « Aide » en bas, puis les réglages de l'application, ⋮ → « Autoriser les paramètres restreints ».", 14, Ui.MUTED));
         }
 
-        LinearLayout today = Ui.card(page, "Aujourd'hui");
+        spent = usageAllowed() ? Usage.today(this) : new java.util.HashMap<>();
+        if (usageAllowed()) {
+            for (String id : store.limited()) if (spent.containsKey(id)) store.atLeastUsed(id, spent.get(id));
+            screenTime(Ui.card(page, "Temps passé aujourd'hui"));
+        }
+
+        LinearLayout today = Ui.card(page, "Sport aujourd'hui");
         today.addView(Ui.text(this, store.today(Store.PUSHUPS) + " pompes   ·   " + store.today(Store.SQUATS) + " squats", 26, Ui.MINT));
         today.addView(Ui.text(this, "🔥 " + store.streak() + " jour(s) d'affilée\n🏆 Record : " + store.record(Store.PUSHUPS) + " pompes, "
                 + store.record(Store.SQUATS) + " squats\nDepuis le début : " + store.total(Store.PUSHUPS) + " pompes, "
@@ -81,7 +92,13 @@ public class MainActivity extends Activity {
         choice(rules, "Déblocages par jour", "max", store.maxUnlocks(), new int[]{1, 2, 3, 4, 6, 10, 20}, "");
         rules.addView(Ui.text(this, "Utilisés aujourd'hui : " + store.unlocks() + " / " + store.maxUnlocks(), 14, Ui.MUTED));
 
-        apps(Ui.card(page, "Temps permis par jour"), store);
+        LinearLayout permitted = Ui.card(page, "Temps permis par jour");
+        permitted.addView(Ui.button(this, "✨ Mettre les temps conseillés", true, v -> advise()));
+        if (store.hasLimits()) permitted.addView(Ui.button(this, "Enlever toutes les limites", false, v ->
+                new AlertDialog.Builder(this).setMessage("Enlever toutes les limites de temps ?")
+                        .setPositiveButton("Oui, enlever", (d, w) -> { new Store(this).removeAllLimits(); build(); })
+                        .setNegativeButton("Non", null).show()));
+        apps(permitted, store);
 
         LinearLayout help = Ui.card(page, null);
         LinearLayout inside = new LinearLayout(this);
@@ -100,6 +117,65 @@ public class MainActivity extends Activity {
         inside.addView(Ui.button(this, "Ouvrir les réglages de l'application", false,
                 v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())))));
         setContentView(scroll);
+        scroll.post(() -> scroll.scrollTo(0, position));
+    }
+
+    private static String duration(long seconds) {
+        long minutes = seconds / 60;
+        return minutes < 60 ? minutes + " min" : minutes / 60 + " h " + String.format(java.util.Locale.FRANCE, "%02d", minutes % 60);
+    }
+
+    private List<ResolveInfo> launchable() {
+        return getPackageManager().queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
+    }
+
+    /** Le total du jour et les applis les plus utilisées ; tout repart à zéro à minuit. */
+    private void screenTime(LinearLayout card) {
+        PackageManager pm = getPackageManager();
+        List<String[]> used = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        long total = 0;
+        for (ResolveInfo info : launchable()) {
+            String id = info.activityInfo.packageName;
+            long seconds = spent.getOrDefault(id, 0L);
+            if (!seen.add(id) || id.equals(getPackageName()) || seconds < 60) continue;
+            total += seconds;
+            used.add(new String[]{info.loadLabel(pm).toString(), String.valueOf(seconds)});
+        }
+        used.sort((x, y) -> Long.compare(Long.parseLong(y[1]), Long.parseLong(x[1])));
+        card.addView(Ui.text(this, duration(total), 30, Ui.MINT));
+        for (String[] app : used.subList(0, Math.min(8, used.size())))
+            card.addView(Ui.text(this, app[0] + "  ·  " + duration(Long.parseLong(app[1])), 15, Ui.INK));
+        card.addView(Ui.text(this, "Repart à zéro chaque nuit à minuit.", 13, Ui.MUTED));
+    }
+
+    /** Propose un temps pour les applis installées, puis l'applique si on accepte. */
+    private void advise() {
+        PackageManager pm = getPackageManager();
+        Map<String, Integer> picks = new java.util.LinkedHashMap<>();
+        StringBuilder list = new StringBuilder();
+        for (ResolveInfo info : launchable()) {
+            String id = info.activityInfo.packageName;
+            if (id.equals(getPackageName()) || id.equals("com.android.settings") || picks.containsKey(id)) continue;
+            android.content.pm.ApplicationInfo app = info.activityInfo.applicationInfo;
+            boolean game = (app.flags & android.content.pm.ApplicationInfo.FLAG_IS_GAME) != 0;
+            int minutes = Advice.minutes(id, game ? 0 : app.category);
+            if (minutes == 0) continue;
+            picks.put(id, minutes);
+            list.append(info.loadLabel(pm)).append(" : ").append(minutes).append(" min\n");
+        }
+        if (picks.isEmpty()) {
+            new AlertDialog.Builder(this).setMessage("Je ne reconnais aucune application à limiter.").setPositiveButton("OK", null).show();
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("Temps conseillés par jour").setMessage(list.toString())
+                .setPositiveButton("Appliquer", (d, w) -> {
+                    Store store = new Store(this);
+                    for (Map.Entry<String, Integer> pick : picks.entrySet()) store.setQuota(pick.getKey(), pick.getValue());
+                    build();
+                    if (ready()) startForegroundService(new Intent(this, MonitorService.class));
+                })
+                .setNegativeButton("Annuler", null).show();
     }
 
     private void askCamera() {
@@ -157,7 +233,7 @@ public class MainActivity extends Activity {
             apps.put((store.quota(id) > 0 ? "0" : "1") + info.loadLabel(pm) + "\n" + id, info);
         }
         List<View> rows = new ArrayList<>();
-        for (ResolveInfo info : apps.values()) rows.add(row(card, store, info.loadLabel(pm).toString(), info.activityInfo.packageName, info.loadIcon(pm)));
+        for (ResolveInfo info : apps.values()) rows.add(row(card, store, info.loadLabel(pm).toString(), info.activityInfo.packageName, info.loadIcon(pm), rows));
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
@@ -182,7 +258,7 @@ public class MainActivity extends Activity {
         return error.isEmpty() ? text : text + "\nErreur : " + error;
     }
 
-    private View row(LinearLayout card, Store store, String name, String id, Drawable picture) {
+    private View row(LinearLayout card, Store store, String name, String id, Drawable picture, List<View> rows) {
         LinearLayout line = new LinearLayout(this);
         line.setGravity(android.view.Gravity.CENTER_VERTICAL);
         line.setTag(name.toLowerCase());
@@ -195,7 +271,12 @@ public class MainActivity extends Activity {
         Runnable paint = () -> {
             Store now = new Store(this);
             long rest = Math.max(0, now.remaining(id));
-            label.setText(now.quota(id) > 0 ? name + "\nreste " + (rest + 59) / 60 + " min" : name);
+            String text = name;
+            if (now.quota(id) > 0) {
+                text += "\npassé " + duration(spent.getOrDefault(id, now.used(id))) + " · reste " + (rest + 59) / 60 + " min";
+                if (now.earned(id) > 0) text += "\n🎁 +" + now.earned(id) + " min gagnées";
+            }
+            label.setText(text);
         };
         paint.run();
         line.addView(label, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
@@ -205,14 +286,38 @@ public class MainActivity extends Activity {
             choices[i] = MINUTES[i] == 0 ? "Libre" : MINUTES[i] + " min";
             if (MINUTES[i] == store.quota(id)) selected = i;
         }
-        line.addView(spinner(choices, selected, position -> {
+        Spinner times = spinner(choices, selected, position -> {
             Store now = new Store(this);
             if (MINUTES[position] == now.quota(id)) return;
             now.setQuota(id, MINUTES[position]);
+            if (MINUTES[position] > 0 && spent.containsKey(id)) now.atLeastUsed(id, spent.get(id));
             paint.run();
             if (ready() && now.hasLimits()) startForegroundService(new Intent(this, MonitorService.class));
-        }));
+        });
+        // Fermée, la liste montre le temps du jour : la limite plus les minutes gagnées.
+        if (store.quota(id) > 0 && store.earned(id) > 0) {
+            ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, choices) {
+                @Override public View getView(int position, View old, android.view.ViewGroup parent) {
+                    TextView view = (TextView) super.getView(position, old, parent);
+                    if (MINUTES[position] > 0) view.setText((MINUTES[position] + new Store(MainActivity.this).earned(id)) + " min");
+                    return view;
+                }
+            };
+            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+            times.setAdapter(adapter);
+            times.setSelection(selected);
+        }
+        line.addView(times);
         card.addView(line);
+        if (store.quota(id) > 0 && store.earned(id) > 0) {
+            View remove = Ui.button(this, "Retirer les " + store.earned(id) + " min gagnées", false, v -> {
+                new Store(this).removeBonus(id);
+                build();
+            });
+            remove.setTag(line.getTag());
+            card.addView(remove);
+            rows.add(remove);
+        }
         return line;
     }
 

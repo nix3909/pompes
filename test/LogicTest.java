@@ -1,3 +1,5 @@
+import fr.perso.pompes.Advice;
+import fr.perso.pompes.DayUsage;
 import fr.perso.pompes.RepCounter;
 import fr.perso.pompes.Rules;
 import fr.perso.pompes.SquatCounter;
@@ -50,6 +52,13 @@ public class LogicTest {
             for (int k = 0; k < 6; k++) squat.add(p(hip[0] + 20, hip[1] - 150), hip, knee, ankle, t += 100);
         }
         check(squat.count() == 5, "5 squats, compté " + squat.count());
+        DayUsage day = new DayUsage();
+        day.opened("a", 1000); day.closed("a", 61000);
+        day.opened("b", 61000); day.opened("b", 70000); day.closed("a", 80000); day.closed(null, 121000);
+        day.opened("a", 200000);
+        check(day.seconds(230000).get("a") == 90 && day.seconds(230000).get("b") == 60, "temps passé " + day.seconds(230000));
+        check(Advice.minutes("com.google.android.youtube", 2) == 60 && Advice.minutes("jeu", 0) == 30
+                && Advice.minutes("com.whatsapp", 4) == 0 && Advice.minutes("agenda", -1) == 0, "conseils");
         System.out.println("Logique : OK");
     }
 }

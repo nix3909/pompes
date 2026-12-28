@@ -41,13 +41,21 @@ final class Store {
     java.util.Set<String> limited() { return limits.getAll().keySet(); }
     long used(String app) { return day.getLong("used:" + app, 0); }
     void addUsed(String app, long seconds) { day.edit().putLong("used:" + app, used(app) + seconds).apply(); }
+    /** Si le téléphone a compté plus de temps que nous aujourd'hui, on prend le sien. */
+    void atLeastUsed(String app, long seconds) {
+        if (seconds > used(app)) day.edit().putLong("used:" + app, seconds).apply();
+    }
+    /** Minutes gagnées aujourd'hui grâce au sport. */
+    int earned(String app) { return day.getInt("earned:" + app, 0); }
+    void removeBonus(String app) { day.edit().remove("bonus:" + app).remove("earned:" + app).apply(); }
+    void removeAllLimits() { limits.edit().clear().apply(); }
     long remaining(String app) { return Rules.remaining(quota(app), day.getLong("bonus:" + app, 0), used(app)); }
     int unlocks() { return day.getInt("unlocks", 0); }
     void unlock(String app) {
         if (!canUnlock()) return;
         // Le temps gagné compte à partir de maintenant, même si la limite avait été dépassée.
         long bonus = day.getLong("bonus:" + app, 0) + minutes() * 60L + Math.max(0, -remaining(app));
-        day.edit().putLong("bonus:" + app, bonus).putInt("unlocks", unlocks() + 1).remove("warned:" + app).commit();
+        day.edit().putLong("bonus:" + app, bonus).putInt("unlocks", unlocks() + 1).putInt("earned:" + app, earned(app) + minutes()).remove("warned:" + app).commit();
     }
     /** Vrai une seule fois : pour prévenir qu'il reste une minute. */
     boolean warnOnce(String app) {
